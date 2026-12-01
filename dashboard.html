@@ -349,9 +349,9 @@
   .sidebar-footer { flex-wrap: wrap; padding: 12px 16px !important; }
   .sidebar-footer > div:not(.user-info) { flex-shrink: 0; }
 
-  /* Exit Checklist collapse — makes the table span the whole width */
-  #view-offboarding.checklist-hidden .grid-2 { grid-template-columns: 1fr; }
-  #view-offboarding.checklist-hidden #exitChecklistPanel { display: none; }
+  /* Exit Checklist panel was removed; collapse the 2-col grid in the
+     offboarding view so the departures table always spans full width. */
+  #view-offboarding .grid-2 { grid-template-columns: 1fr; }
   /* ===== TABLET (≤ 1100px) ===== */
   @media (max-width: 1100px) {
     .stats-grid { grid-template-columns: repeat(2, 1fr); }
@@ -779,10 +779,6 @@
         <p>Manage departures, exit checklists, and asset returns</p>
       </div>
       <div class="header-actions">
-        <button class="btn btn-secondary" id="toggleChecklistBtn" onclick="toggleExitChecklist()" title="Show/hide the Exit Checklist panel">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
-          <span id="toggleChecklistLabel">Hide Checklist</span>
-        </button>
         <button class="btn btn-secondary" onclick="openModal('attritionRefreshModal')" title="Pull data from P&amp;C Attrition and Recalled Masterfile SharePoint file">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
           Refresh from Tracker
@@ -843,21 +839,6 @@
         </div>
       </div>
 
-      <div class="panel" id="exitChecklistPanel">
-        <div class="panel-header">
-          <div class="panel-title">Exit Checklist</div>
-          <select class="filter-select" id="checklistEmployee" onchange="renderChecklist()"></select>
-        </div>
-        <div style="padding: 12px 20px 20px;">
-          <ul class="checklist" id="exitChecklist"></ul>
-          <div style="margin-top: 14px;">
-            <div style="display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 6px;">
-              <span>Progress</span><span id="checklistProgress">0%</span>
-            </div>
-            <div class="progress"><div class="progress-bar" id="checklistBar" style="width: 0%;"></div></div>
-          </div>
-        </div>
-      </div>
     </div>
   </section>
 
@@ -4265,16 +4246,40 @@
     obeLog('Searching Outlook for OBE emails in the last ' + days + ' days...', '#60a5fa');
 
     try {
-      // Search by subject pattern. Graph $search is approximate but recovers OBE
-      // emails reliably. We filter the result set client-side by received date.
-      const r = await graphFetch('/me/messages?$search=%22Offboarding%22&$top=200&$select=subject,receivedDateTime,bodyPreview,body,from');
+      // Pull OBE emails using TWO strategies combined:
+      //   (a) $search="Offboarding" - fast, uses the Exchange search index
+      //       (occasionally misses very recently arrived emails due to indexing lag)
+      //   (b) $filter on from = no-reply@r24.go.team - doesn't rely on the search
+      //       index, catches anything $search missed. Uses date filter to stay cheap.
+      // Both result sets are de-duped by message id before processing.
+      const sinceIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+      const select = 'id,subject,receivedDateTime,bodyPreview,body,from';
+      const r1 = await graphFetch('/me/messages?$search=%22Offboarding%22&$top=200&$select=' + select).catch(() => ({ value: [] }));
+      const filterUrl = "/me/messages?$filter=receivedDateTime ge " + sinceIso +
+                       " and from/emailAddress/address eq 'no-reply@r24.go.team'" +
+                       "&$top=200&$orderby=receivedDateTime desc&$select=" + select;
+      const r2 = await graphFetch(filterUrl).catch(() => ({ value: [] }));
+
+      // Merge + de-dupe by id
+      const seen = new Set();
+      const combined = [];
+      for (const src of [r1, r2]) {
+        for (const m of (src.value || [])) {
+          if (m.id && !seen.has(m.id)) { seen.add(m.id); combined.push(m); }
+        }
+      }
+
       const sinceMs = Date.now() - days * 24 * 60 * 60 * 1000;
-      const msgs = (r.value || []).filter(m => {
+      // Accept BOTH subject formats:
+      //   OLD: [Offboarding <Status>] <Name> of <Client> (OBE XX-XXXX)
+      //   NEW: [<STATUS>] Offboarding - <Name> of <Client> (OBE XX-XXXX)
+      const subjectPrefilter = /^\s*(?:\[Offboarding\s+[^\]]+\]|\[[^\]]+\]\s+Offboarding\s*[-–—])/i;
+      const msgs = combined.filter(m => {
         if (new Date(m.receivedDateTime).getTime() < sinceMs) return false;
         if (!m.subject) return false;
-        return /^\s*\[Offboarding\s+[^\]]+\]/i.test(m.subject);
+        return subjectPrefilter.test(m.subject);
       });
-      obeLog('Found ' + msgs.length + ' OBE email(s) within window.', '#22c55e');
+      obeLog('Found ' + msgs.length + ' OBE email(s) within window (search returned ' + (r1.value || []).length + ', filter returned ' + (r2.value || []).length + ').', '#22c55e');
 
       // Parse. If multiple emails for the same TM, keep the latest.
       const parsedByObe = new Map();
@@ -4293,8 +4298,22 @@
       // Match to existing departures and categorise
       const newItems = [];
       const updates = [];
-      // Fuzzy name normaliser — strip periods, collapse whitespace. Matches "John Roque B. Coronejo" with "John Roque Coronejo".
-      const obeNormName = (s) => String(s || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
+      // Fuzzy name normaliser - strip periods, collapse whitespace, AND drop
+      // single-letter tokens (middle initials). Matches:
+      //   "John Roque B. Coronejo"      == "John Roque Coronejo"
+      //   "Mary Ann D. Galagnara"       == "Mary Ann Galagnara"
+      //   "Renamae B. Pilenio"          == "Renamae Pilenio"
+      //   "Niña Zyrene G. Ybañez"       == "Nina Zyrene Ybanez" (after diacritic strip)
+      // Without the single-letter-token strip, the OBE scan was creating
+      // duplicates whenever HR's OBE email included a middle initial that the
+      // existing tracker row didn't.
+      const obeNormName = (s) => stripDiacritics(String(s || ''))
+        .toLowerCase()
+        .replace(/[.,]/g, '')
+        .split(/\s+/)
+        .filter(t => t.length > 1)
+        .join(' ')
+        .trim();
       parsedByObe.forEach(p => {
         const r = p.raw;
         const nameLc = (r.name || '').trim().toLowerCase();
@@ -9239,6 +9258,7 @@
               <button class="btn" onclick="convertToSharedMailbox(' + d.id + ')" style="font-size:11px;padding:5px 8px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:6px;font-weight:600;cursor:pointer;" ' + (d.sharedMailboxDone ? 'disabled title="Already converted"' : '') + '>' + (d.sharedMailboxDone ? '✓ Shared Mailbox' : 'Convert to Shared Mailbox') + '</button>\
               <button class="btn" onclick="revokeAccessAndLicense(' + d.id + ')" style="font-size:11px;padding:5px 8px;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:6px;font-weight:600;cursor:pointer;" ' + (d.accessRevokedDone ? 'disabled title="Already revoked"' : '') + '>' + (d.accessRevokedDone ? '✓ Access Revoked' : 'Revoke Access & License') + '</button>\
               <button class="btn" onclick="openScheduleOffboardingModal(' + d.id + ')" style="font-size:11px;padding:5px 8px;background:#f3e8ff;color:#6b21a8;border:1px solid #c4b5fd;border-radius:6px;font-weight:600;cursor:pointer;" ' + (d.scheduledOffboardingAt ? 'title="Rescheduled at ' + d.scheduledOffboardingAt + '"' : '') + '>' + (d.scheduledOffboardingAt ? '⏰ Scheduled' : '⏰ Schedule') + '</button>\
+              ' + (d.accessRevokedDone ? '<button class="btn" onclick="reverseOffboarding(' + d.id + ')" style="font-size:11px;padding:5px 8px;background:#ecfdf5;color:#065f46;border:1px solid #6ee7b7;border-radius:6px;font-weight:600;cursor:pointer;" title="Restore access if the offboarding was done prematurely (date changed, HR miscommunication, etc.)">↩ Reverse Offboarding</button>' : '') + '\
             </div>\
           </td>\
         </tr>';
@@ -9843,6 +9863,211 @@
   }
 
   // Single-row Revoke (all 6 steps).
+  // ========================================================================
+  // Reverse Offboarding - restores access when an offboarding was done
+  // prematurely (HR date-change miscommunication, wrong TM selected, etc.).
+  // Mirrors the Revoke flow in reverse but is conservative: it unblocks
+  // sign-in, restores CA1/CA2/CA3, re-enables the Entra device, pulls recent
+  // group-removal audit events so IT can re-add them, and flags what still
+  // needs manual action (Teramind re-enrollment, Absolute unfreeze, etc.).
+  // Does NOT re-assign licenses automatically - licensing policy varies
+  // (direct vs group-assigned) so we report the gap and let IT decide.
+  // ========================================================================
+  async function reverseOffboarding(id) {
+    const d = state.departures.find(x => x.id === id);
+    if (!d) return;
+    const email = (d.employeeEmail || '').trim();
+    if (!email) { alert('Fill in Employee Email first.'); return; }
+    if (!msalAccount) { alert('Sign in via the sidebar first.'); return; }
+
+    if (!confirm('Reverse offboarding for ' + email + '?\n\n' +
+                 'This will UNDO the following on the Entra side:\n' +
+                 '  1. Unblock sign-in (accountEnabled = true)\n' +
+                 '  2. Restore CA1 to "Active"; restore CA2/CA3 from current data\n' +
+                 '  3. Re-enable any discovered Entra device objects\n' +
+                 '  4. Restore manager if Leadership Coach is on record\n' +
+                 '  5. Mark DepStatus = Reversed in SharePoint\n\n' +
+                 'MANUAL ACTIONS STILL REQUIRED after this runs:\n' +
+                 '  - Unfreeze device in Absolute console\n' +
+                 '  - Re-assign licenses (direct or via group)\n' +
+                 '  - Re-add to any groups shown in the output\n' +
+                 '  - Re-enroll Teramind agent (if agent was deleted)\n' +
+                 '  - Re-authorize CrossChex device access (fingerprints are preserved - only access was removed)\n' +
+                 '  - User must set a new Windows Hello PIN on next sign-in\n\n' +
+                 'Continue?')) return;
+
+    const log = [];
+    const pushLog = (line, color) => { log.push(line); };
+    pushLog('===== Reversing offboarding for ' + email + ' =====');
+
+    try {
+      const u = await graphFetch('/users/' + encodeURIComponent(email) +
+        '?$select=id,displayName,accountEnabled,onPremisesExtensionAttributes');
+
+      // 1. Unblock sign-in
+      try {
+        await graphFetch('/users/' + u.id, {
+          method: 'PATCH',
+          body: { accountEnabled: true }
+        });
+        pushLog('  [OK] Sign-in unblocked (accountEnabled = true)');
+      } catch (e) { pushLog('  [FAIL] Unblock sign-in: ' + (e.message || e)); }
+
+      // 2. Restore CA1 to Active + preserve/restore CA2, CA3
+      // CA2 = 'Internal' for GoTeam staff, blank otherwise. CA3 = shift category.
+      const isInternal = (d.company || '').trim().toLowerCase() === 'goteam';
+      const ca2 = isInternal ? 'Internal' : null;
+      const ca3 = detectShiftCategory(d.phShiftSchedule || '') || 'Morning';
+      try {
+        await graphFetch('/users/' + u.id, {
+          method: 'PATCH',
+          body: {
+            onPremisesExtensionAttributes: {
+              extensionAttribute1: 'Active',
+              extensionAttribute2: ca2,
+              extensionAttribute3: ca3
+            }
+          }
+        });
+        pushLog('  [OK] CA1=Active, CA2=' + (ca2 || 'blank') + ', CA3=' + ca3);
+      } catch (e) { pushLog('  [FAIL] Restore CA attributes: ' + (e.message || e)); }
+
+      // 3. Restore manager (from Leadership Coach if available)
+      const coachEmail = (d.leadershipCoachEmail || '').trim();
+      if (coachEmail) {
+        try {
+          const coach = await graphFetch('/users/' + encodeURIComponent(coachEmail) + '?$select=id');
+          await graphFetch('/users/' + u.id + '/manager/$ref', {
+            method: 'PUT',
+            body: { '@odata.id': 'https://graph.microsoft.com/v1.0/users/' + coach.id }
+          });
+          pushLog('  [OK] Manager restored to ' + coachEmail);
+        } catch (e) {
+          pushLog('  [WARN] Manager restore: ' + (e.message || e) + ' (set manually if needed)');
+        }
+      } else {
+        pushLog('  [INFO] No Leadership Coach on record - skip manager restore');
+      }
+
+      // 4. Re-enable any Entra device objects owned by this user
+      try {
+        const devs = await graphFetch('/users/' + u.id + '/ownedDevices?$select=id,displayName,accountEnabled,operatingSystem');
+        let enabled = 0;
+        for (const dv of (devs.value || [])) {
+          if (dv.accountEnabled) continue;
+          try {
+            await graphFetch('/devices/' + dv.id, {
+              method: 'PATCH', body: { accountEnabled: true }
+            });
+            pushLog('  [OK] Re-enabled Entra device: ' + (dv.displayName || dv.id));
+            enabled++;
+          } catch (e) {
+            pushLog('  [WARN] Could not re-enable device ' + (dv.displayName || dv.id) + ': ' + (e.message || e));
+          }
+        }
+        if (enabled === 0 && (devs.value || []).length === 0) {
+          pushLog('  [INFO] No Entra-registered devices found');
+        }
+      } catch (e) { pushLog('  [WARN] Device enumeration: ' + (e.message || e)); }
+
+      // 5. Look up recent group-removal audit events (last 10 days)
+      // Entra's audit log keeps directory events for 30 days; we query the
+      // last 10 to catch the Nov 26 removal. Report group names so IT can
+      // re-add them (can't blindly re-add - some removals may have been
+      // intentional, e.g. "All Leavers" group that gets added later).
+      const sinceIso = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
+      try {
+        const filter = "activityDateTime ge " + sinceIso +
+          " and activityDisplayName eq 'Remove member from group'" +
+          " and targetResources/any(t: t/id eq '" + u.id + "')";
+        const audit = await graphFetch('/auditLogs/directoryAudits?$filter=' + encodeURIComponent(filter) + '&$top=50');
+        const groupRemovals = (audit.value || []).map(e => {
+          const g = (e.targetResources || []).find(t => t.type === 'Group');
+          return g ? { id: g.id, name: g.displayName, at: e.activityDateTime } : null;
+        }).filter(Boolean);
+        if (groupRemovals.length > 0) {
+          pushLog('  [INFO] Groups removed in last 10 days (re-add these manually):');
+          for (const g of groupRemovals) {
+            pushLog('        - ' + g.name + ' (id=' + g.id + ') removed ' + g.at);
+          }
+        } else {
+          pushLog('  [INFO] No recent group removals found in audit log');
+        }
+      } catch (e) {
+        pushLog('  [WARN] Audit log lookup: ' + (e.message || e) + ' (check manually in Entra admin)');
+      }
+
+      // 6. Update local state + SharePoint row
+      d.accessRevokedDone = false;
+      d.accessRevokedDoneAt = '';
+      d.scheduledOffboardingAt = '';
+      d.scheduledFreezeAbsolute = false;
+      d.scheduledRevokeTeramind = false;
+      d.scheduledRevokeBiometric = false;
+      d.scheduledRevokeFortiVpn = false;
+      d.scheduledForwardMailToCoach = false;
+      d.scheduledIncludeShared = false;
+      d.reversedAt = new Date().toISOString();
+      // Dashboard "status" dropdown back to 'Notice Period' - they're an
+      // active employee again with a future effective date. "Completed" would
+      // contradict the actual Entra state after reversal.
+      d.status = 'Notice Period';
+      // Also clear the sharedMailboxDone flag if it was flipped by the offboarding
+      d.sharedMailboxDone = false;
+      try {
+        const spItemId = d.sharePointItemId || d.spItemId || d.spId;
+        if (spItemId && settings && settings.siteId && settings.listIds && settings.listIds.departures) {
+          await graphFetch('/sites/' + settings.siteId + '/lists/' + settings.listIds.departures +
+            '/items/' + spItemId + '/fields', {
+            method: 'PATCH',
+            body: {
+              DepStatus: 'Reversed',
+              AccessRevokedDone: false,
+              NoteLabel: 'Offboarding REVERSED ' + new Date().toISOString().slice(0, 10) +
+                         ' - restored via dashboard. Original offboarding ' + (d.accessRevokedDoneAt || 'unknown date')
+            }
+          });
+          pushLog('  [OK] SharePoint row marked DepStatus=Reversed');
+        } else {
+          pushLog('  [INFO] SharePoint row not patched (no SP item id or settings not configured) - mark manually');
+        }
+      } catch (e) { pushLog('  [WARN] SharePoint writeback: ' + (e.message || e)); }
+
+      pushLog('');
+      pushLog('===== DONE =====');
+      pushLog('MANUAL FOLLOW-UP:');
+      pushLog('  1. Absolute: Unfreeze the laptop in the Absolute console');
+      pushLog('  2. Licenses: Re-assign (dashboard All Users or group membership)');
+      pushLog('  3. Groups: Re-add from the audit log list above');
+      pushLog('  4. Teramind: Have user reboot - agent should re-register');
+      pushLog('  5. CrossChex: Re-authorize device access (fingerprints are preserved - just re-add them to the device in CrossChex UI: User > search > Authorize to Device)');
+      pushLog('  6. User sets new Windows Hello PIN on first login');
+      pushLog('  7. FortiGate: Re-enable local user if VPN was manually disabled');
+
+    } catch (e) {
+      pushLog('[FAIL] ' + (e.message || e));
+    }
+
+    save();
+    renderDepartures();
+    // Show the log in a modal so IT has a clear record of what happened
+    const html = '<div style="padding:16px;max-width:720px;max-height:70vh;overflow:auto;">' +
+      '<h3 style="margin:0 0 10px;color:#065f46;">Reverse Offboarding - ' + escapeHtml(d.name) + '</h3>' +
+      '<pre style="background:#0f172a;color:#e2e8f0;padding:14px;border-radius:8px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.6;white-space:pre-wrap;">' +
+      escapeHtml(log.join('\n')) + '</pre>' +
+      '<div style="text-align:right;margin-top:12px;"><button class="btn btn-primary" onclick="this.closest(\'.modal-overlay\').remove()">Close</button></div>' +
+      '</div>';
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.75);display:flex;align-items:center;justify-content:center;z-index:9999;';
+    const panel = document.createElement('div');
+    panel.style.cssText = 'background:#fff;border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,0.3);';
+    panel.innerHTML = html;
+    overlay.appendChild(panel);
+    document.body.appendChild(overlay);
+  }
+  window.reverseOffboarding = reverseOffboarding;
+
   async function revokeAccessAndLicense(id) {
     const d = state.departures.find(x => x.id === id);
     if (!d) return;
@@ -9898,40 +10123,14 @@
     showToast('Initiated offboarding for ' + name);
     ['depName','depCompany','depDate'].forEach(id => document.getElementById(id).value = '');
   }
-  function populateChecklistEmployee() {
-    const sel = document.getElementById('checklistEmployee');
-    const current = sel.value;
-    const opts = state.departures.map(d => '<option value="' + d.id + '" ' + (String(d.id) === current ? 'selected' : '') + '>' + d.name + '</option>');
-    sel.innerHTML = opts.join('');
-    renderChecklist();
-  }
-  function renderChecklist() {
-    const sel = document.getElementById('checklistEmployee');
-    const id = parseInt(sel.value);
-    const dep = state.departures.find(d => d.id === id);
-    const ul = document.getElementById('exitChecklist');
-    if (!dep) { ul.innerHTML = '<li><span style="color:var(--muted)">No departure selected</span></li>'; return; }
-    // Ensure the checklist is in the current 2-item format (migrate on the fly).
-    const migrated = migrateExitChecklist(dep.checklist);
-    if (!dep.checklist || dep.checklist.length !== 2 || dep.checklist[0].label !== CHECKLIST_MS_LABEL) {
-      dep.checklist = migrated;
-      save();
-    }
-    ul.innerHTML = dep.checklist.map((item, i) => '<li class="' + (item.done ? 'done' : '') + '"><input type="checkbox" id="chk-' + id + '-' + i + '" ' + (item.done ? 'checked' : '') + ' onchange="toggleChecklistItem(' + id + ', ' + i + ')"><label for="chk-' + id + '-' + i + '">' + item.label + '</label></li>').join('');
-    const total = dep.checklist.length;
-    const doneCount = dep.checklist.filter(c => c.done).length;
-    const pct = Math.round((doneCount / total) * 100);
-    document.getElementById('checklistProgress').textContent = pct + '%';
-    const bar = document.getElementById('checklistBar');
-    bar.style.width = pct + '%';
-    bar.className = 'progress-bar' + (pct === 100 ? ' success' : pct >= 50 ? '' : ' warning');
-  }
-  function toggleChecklistItem(depId, i) {
-    const dep = state.departures.find(d => d.id === depId);
-    if (!dep) return;
-    dep.checklist[i].done = !dep.checklist[i].done;
-    save(); renderChecklist();
-  }
+  // Exit Checklist panel was removed per IT request (Dec 2026). The data model
+  // (dep.checklist) stays in place so that checklist state saved to SharePoint
+  // still round-trips without data loss, but the rendering / interactive panel
+  // is gone. These functions are kept as no-ops so existing call sites
+  // (renderDepartures etc.) don't throw.
+  function populateChecklistEmployee() { /* panel removed - no-op */ }
+  function renderChecklist()            { /* panel removed - no-op */ }
+  function toggleChecklistItem()        { /* panel removed - no-op */ }
 
   // ============================================================
   // Licensing — Audit View (live from Microsoft Graph)
@@ -14164,24 +14363,9 @@
     const menuBtn = e.target.closest('#mobileMenuBtn');
     if (!sidebar && !menuBtn) document.body.classList.remove('sidebar-mobile-open');
   });
-  function toggleExitChecklist() {
-    const view = document.getElementById('view-offboarding');
-    if (!view) return;
-    view.classList.toggle('checklist-hidden');
-    const hidden = view.classList.contains('checklist-hidden');
-    localStorage.setItem('goteam-checklist-hidden', hidden ? '1' : '0');
-    const lbl = document.getElementById('toggleChecklistLabel');
-    if (lbl) lbl.textContent = hidden ? 'Show Checklist' : 'Hide Checklist';
-  }
   // Restore preferences on load
   try {
     if (localStorage.getItem('goteam-sidebar-hidden') === '1') document.body.classList.add('sidebar-hidden');
-    if (localStorage.getItem('goteam-checklist-hidden') === '1') {
-      const view = document.getElementById('view-offboarding');
-      if (view) view.classList.add('checklist-hidden');
-      const lbl = document.getElementById('toggleChecklistLabel');
-      if (lbl) lbl.textContent = 'Show Checklist';
-    }
   } catch (e) {}
 </script>
 </body>
