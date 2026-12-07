@@ -6039,11 +6039,13 @@
     lines.push('<html><head><meta charset="utf-8"><title>Offboarding Notice</title><style>');
     lines.push('body{font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Arial,sans-serif;color:#111827;background:#f3f4f6;padding:24px;margin:0;-webkit-font-smoothing:antialiased}');
     lines.push('.card{background:#fff;max-width:720px;margin:0 auto;border-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,0.08);overflow:hidden}');
-    lines.push('.hdr{background:#1a2a5e;color:#fff;padding:28px 36px 24px}');
-    lines.push('.hdr-logo{font-size:22px;font-weight:700;letter-spacing:-0.5px;color:#fff}');
-    lines.push('.hdr-tag{text-align:right;font-size:12px;color:#c7d2fe;vertical-align:middle;letter-spacing:0.3px}');
-    lines.push('.hdr h1{margin:18px 0 0;font-size:22px;font-weight:700;line-height:1.3;color:#fff}');
-    lines.push('.hdr .ref{margin-top:6px;font-size:13px;color:#c7d2fe}');
+    lines.push('.hdr{background:#ffffff;color:#1a2a5e;padding:28px 36px 24px;border-bottom:1px solid #e5e7eb}');
+    lines.push('.hdr-logo{vertical-align:middle}');
+    lines.push('.hdr-logo img{display:block;height:32px;width:auto;max-width:220px}');
+    lines.push('.hdr-logo-text{font-size:22px;font-weight:700;letter-spacing:-0.5px;color:#1a2a5e}');
+    lines.push('.hdr-tag{text-align:right;font-size:12px;color:#64748b;vertical-align:middle;letter-spacing:0.3px;text-transform:uppercase;font-weight:600}');
+    lines.push('.hdr h1{margin:18px 0 0;font-size:22px;font-weight:700;line-height:1.3;color:#1a2a5e}');
+    lines.push('.hdr .ref{margin-top:6px;font-size:13px;color:#64748b}');
     lines.push('.accent{height:3px;background:#3b82f6}');
     lines.push('.body{padding:28px 36px;font-size:14px;line-height:1.65;color:#1f2937}');
     lines.push('.body p{margin:0 0 14px}');
@@ -6085,7 +6087,11 @@
     lines.push('</style></head>');
     lines.push('<body><div class="card">');
     lines.push('<div class="hdr">');
-    lines.push('<table width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="hdr-logo">goteam</td><td class="hdr-tag">Access Management Notice</td></tr></table>');
+    // Logo cell: the <img src="cid:goteam-logo"> only renders when the PowerShell
+    // attached the logo via Add-GoTeamLogo.ps1. If the image doesn't load (first-
+    // run, config missing, Outlook image-blocking rules), the alt text shows the
+    // wordmark in the same navy color so the header still reads cleanly.
+    lines.push('<table width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="hdr-logo"><img src="cid:goteam-logo" alt="goteam" style="display:block;height:32px;width:auto;max-width:220px;" /></td><td class="hdr-tag">Access Management Notice</td></tr></table>');
     lines.push('<h1>Offboarding $overallStatus for $TM_NAME</h1>');
     lines.push('<div class="ref">Reference $LOCAL_DEP_ID</div>');
     lines.push('</div>');
@@ -6134,6 +6140,27 @@
     lines.push('</div></body></html>');
     lines.push('"@');
     lines.push('    Add-Type -AssemblyName System.Web -ErrorAction SilentlyContinue | Out-Null');
+    lines.push('    # Try to load the GoTeam logo config (base64-encoded PNG written by Add-GoTeamLogo.ps1).');
+    lines.push('    # If present, attach as an inline CID attachment so email clients render the logo');
+    lines.push('    # without the "Click to download images" prompt. If absent, the HTML template falls');
+    lines.push('    # back to the text wordmark via <span class="hdr-logo-text"> which stays visible.');
+    lines.push('    $logoAttachment = $null');
+    lines.push('    $logoConfigPath = "C:\\OffboardingTasks\\goteam-logo.json"');
+    lines.push('    if (Test-Path $logoConfigPath) {');
+    lines.push('        try {');
+    lines.push('            $logoCfg = Get-Content $logoConfigPath -Raw | ConvertFrom-Json');
+    lines.push('            if ($logoCfg.ContentBytes) {');
+    lines.push('                $logoAttachment = @{');
+    lines.push('                    "@odata.type" = "#microsoft.graph.fileAttachment"');
+    lines.push('                    name          = $logoCfg.Filename');
+    lines.push('                    contentId     = "goteam-logo"');
+    lines.push('                    isInline      = $true');
+    lines.push('                    contentType   = $logoCfg.ContentType');
+    lines.push('                    contentBytes  = $logoCfg.ContentBytes');
+    lines.push('                }');
+    lines.push('            }');
+    lines.push('        } catch { Write-Host "[WARN] Could not parse goteam-logo.json; falling back to text wordmark: $_" -ForegroundColor Yellow }');
+    lines.push('    }');
     lines.push('    $mailBody = @{');
     lines.push('        message = @{');
     lines.push('            subject = $subject');
@@ -6142,6 +6169,7 @@
     lines.push('        }');
     lines.push('        saveToSentItems = $true');
     lines.push('    }');
+    lines.push('    if ($logoAttachment) { $mailBody.message.attachments = @($logoAttachment) }');
     lines.push('    Invoke-MgGraphRequest -Method POST -Uri "/v1.0/users/itnotificationalerts@go.team/sendMail" -Body ($mailBody | ConvertTo-Json -Depth 10)');
     lines.push('    Write-Host "[OK] Confirmation email sent to itdepartment@go.team"');
     lines.push('} catch {');
@@ -10716,6 +10744,40 @@
     return { created, skipped, failed };
   }
 
+  // Load persisted Monthly Summary snapshots back from SharePoint so past
+  // months display the historical values written by pushLicenseMonthlyToSP
+  // rather than drifting each sync. Without this loader, every past month
+  // ends up equal to the current total because Microsoft Graph's audit log
+  // only retains ~30 days, so the walk-backward calc has nothing to subtract.
+  // Result is keyed by "YYYY-MM|<skuId>" for easy lookup.
+  async function loadLicenseMonthlyFromSP(settings) {
+    const result = {};
+    if (!settings || !settings.siteId || !settings.listIds || !settings.listIds.licenseMonthly) {
+      return result;
+    }
+    try {
+      const base = '/sites/' + settings.siteId + '/lists/' + settings.listIds.licenseMonthly;
+      const items = await graphPageAll(base + '/items?$expand=fields($select=Title,SnapMonth,SnapSkuId,SnapSkuPart,SnapSkuName,SnapSeatsInUse,SnapAdds,SnapRemoves,SnapCapturedAt)&$top=999');
+      items.forEach(it => {
+        const f = it.fields || {};
+        if (!f.Title) return;
+        result[f.Title] = {
+          month:      f.SnapMonth,
+          skuId:      f.SnapSkuId,
+          skuPart:    f.SnapSkuPart || '',
+          skuName:    f.SnapSkuName || '',
+          seatsInUse: Number(f.SnapSeatsInUse) || 0,
+          adds:       Number(f.SnapAdds) || 0,
+          removes:    Number(f.SnapRemoves) || 0,
+          capturedAt: f.SnapCapturedAt || ''
+        };
+      });
+    } catch (e) {
+      console.warn('loadLicenseMonthlyFromSP failed - Monthly Summary will fall back to walk-backward calc:', e);
+    }
+    return result;
+  }
+
   // Persist the Monthly Summary (end-of-month seats in use per SKU × month) to
   // a dedicated SharePoint list. Upserts by Title = 'YYYY-MM|<skuId>' so
   // re-syncs update the latest figure instead of duplicating rows.
@@ -11024,6 +11086,25 @@
   // ---- License Movement panel ----
   function renderLicenseMovement() {
     const audit = ensureLicenseAuditState();
+    // Lazy-load persisted Monthly Summary snapshots on first render if not
+    // already cached (handles Finance view-only sessions where the user never
+    // clicks Sync but still expects accurate historical totals). Fire-and-
+    // forget; re-render when the SP read lands.
+    if (!audit._monthlySnapsLoading && !audit.monthlySnapshotsFromSP) {
+      audit._monthlySnapsLoading = true;
+      (async () => {
+        try {
+          const _s = getMSSettings();
+          if (_s && _s.siteId && _s.listIds && _s.listIds.licenseMonthly) {
+            const snaps = await loadLicenseMonthlyFromSP(_s);
+            audit.monthlySnapshotsFromSP = snaps;
+            save();
+            renderLicenseMovement();
+          }
+        } catch (e) { console.warn('Lazy Monthly Summary load failed:', e); }
+        audit._monthlySnapsLoading = false;
+      })();
+    }
     const movements = audit.movements || [];
     const skuNameById = {};
     audit.skus.forEach(s => {
@@ -11140,6 +11221,19 @@
     const SUMMARY_BASELINE_MONTH = '2026-09';
     const _todayForPivot = new Date();
     const _thisMonthPivot = _todayForPivot.getFullYear() + '-' + String(_todayForPivot.getMonth() + 1).padStart(2, '0');
+    // Also include any months that only appear in persisted SharePoint snapshots
+    // (e.g. October had changes but the audit log no longer covers them).
+    // Without this merge, the pivot would skip those months even though we have
+    // authoritative totals for them.
+    const _persistedForMonths = audit.monthlySnapshotsFromSP || {};
+    Object.keys(_persistedForMonths).forEach(k => {
+      const parts = (_persistedForMonths[k].month || '').split('-');
+      if (parts.length !== 2) return;
+      const m = parts[0] + '-' + parts[1];
+      if (m >= SUMMARY_BASELINE_MONTH && m <= _thisMonthPivot && !monthMap[m]) {
+        monthMap[m] = {};
+      }
+    });
     Object.keys(monthMap).forEach(k => {
       if (k < SUMMARY_BASELINE_MONTH) delete monthMap[k];
       if (k > _thisMonthPivot) delete monthMap[k];
@@ -11177,6 +11271,14 @@
         const laterCumulative = {}; // { skuId: cumulative net of months processed so far }
         pivotSkus.forEach(s => { laterCumulative[s.id] = 0; });
         const endOfMonth = {}; // { month: { skuId: value } }
+        // Persisted snapshots from the GoTeam-LicenseMonthlySummary SP list.
+        // Microsoft Graph's audit log only retains ~30 days, so the walk-backward
+        // calc below silently produces current-total for every past month when
+        // the audit window doesn't reach back far enough. We prefer the persisted
+        // value whenever one exists for (month, skuId); only fall back to the
+        // walk-backward value for the current month (where audit data is live).
+        const persistedSnaps = (audit.monthlySnapshotsFromSP || {});
+        const currentMonthKey = (new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0'));
         months.forEach((month, idx) => {
           endOfMonth[month] = {};
           pivotSkus.forEach(s => {
@@ -11184,7 +11286,17 @@
             // End-of-M = current − nets applied AFTER M. For newest month (idx 0),
             // that's 0 → equals current. Then we add THIS month's net to the
             // accumulator so the next (older) row subtracts it.
-            endOfMonth[month][s.id] = cur - laterCumulative[s.id];
+            const computed = cur - laterCumulative[s.id];
+            // Prefer persisted snapshot for PAST months (authoritative, doesn't drift
+            // when audit window rolls forward). Current month always uses computed.
+            if (month !== currentMonthKey) {
+              const snap = persistedSnaps[month + '|' + s.id];
+              if (snap && typeof snap.seatsInUse === 'number') {
+                endOfMonth[month][s.id] = snap.seatsInUse;
+                return;
+              }
+            }
+            endOfMonth[month][s.id] = computed;
           });
           pivotSkus.forEach(s => {
             laterCumulative[s.id] += netByMonthSku[month][s.id];
@@ -11203,7 +11315,14 @@
           const isCurrentMonth = month === (new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0'));
           const cells = pivotSkus.map(s => {
             const used = endOfMonth[month][s.id] || 0;
-            const bucket = monthMap[month][s.id] || { add: 0, remove: 0 };
+            // Prefer persisted adds/removes for past months (audit window drifts).
+            let bucket = monthMap[month][s.id] || { add: 0, remove: 0 };
+            if (month !== currentMonthKey) {
+              const snap = (audit.monthlySnapshotsFromSP || {})[month + '|' + s.id];
+              if (snap && (typeof snap.adds === 'number' || typeof snap.removes === 'number')) {
+                bucket = { add: snap.adds || 0, remove: snap.removes || 0 };
+              }
+            }
             const net = bucket.add - bucket.remove;
             const netLabel = net === 0 ? '' : ' <span style="font-size:10px;font-weight:600;color:' + (net > 0 ? '#059669' : '#dc2626') + ';">' + (net > 0 ? '▲' : '▼') + Math.abs(net) + '</span>';
             const tooltip = 'End of ' + monthLabel + ': ' + used + ' seats · This month +' + bucket.add + ' / −' + bucket.remove;
@@ -12983,6 +13102,20 @@
         });
       });
       audit.lastSyncedAt = new Date().toISOString();
+      // Pull persisted historical Monthly Summary snapshots from SharePoint so
+      // the pivot displays authoritative past-month values instead of drifting
+      // each sync (audit log is a 30-day walking window). First render happens
+      // immediately with whatever we had cached; the SP read is async and the
+      // view re-renders when it lands.
+      try {
+        const _msSettings = getMSSettings();
+        if (_msSettings && _msSettings.siteId && _msSettings.listIds && _msSettings.listIds.licenseMonthly) {
+          status.textContent = 'Loading Monthly Summary history…';
+          const snapshots = await loadLicenseMonthlyFromSP(_msSettings);
+          audit.monthlySnapshotsFromSP = snapshots;
+          console.log('[License Audit] Loaded ' + Object.keys(snapshots).length + ' persisted monthly snapshot(s) from SharePoint');
+        }
+      } catch (e) { console.warn('Monthly Summary load failed:', e); }
       save();
       renderLicenseAudit();
       renderLicenseMovement();
