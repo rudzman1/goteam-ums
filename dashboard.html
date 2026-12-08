@@ -13531,12 +13531,9 @@
         '<td>' + cell(h.userCreatedAt) + '</td>' +
         '<td>' + cell(l.assignedAt) + '</td>' +
         '<td>' + cell(l.removedAt || h.deactivatedAt) + '</td>' +
-        '<td>' +
-          '<input type="text" data-uid="' + h.userId + '" data-original="' + escapeHtml(h.remarks || '') + '" value="' + escapeHtml(h.remarks || '') + '" ' +
-            'placeholder="Add remark…" ' +
-            'onblur="saveLicHolderRemark(this)" ' +
-            'onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}" ' +
-            'style="width:200px;font-size:12px;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;background:white;" />' +
+        '<td>' + (h.remarks
+            ? '<span style="font-size:12px;color:#374151;">' + escapeHtml(h.remarks) + '</span>'
+            : '<span style="color:var(--muted);font-size:11px;">—</span>') +
         '</td>' +
       '</tr>';
     }).join('');
