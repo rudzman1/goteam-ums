@@ -769,6 +769,7 @@
             <option value="Pending">Pending</option>
             <option value="In Progress">In Progress</option>
             <option value="Completed">Completed</option>
+            <option value="Withdrawn">Withdrawn</option>
           </select>
           <select class="filter-select" id="hireCompanyFilter" onchange="renderHires()">
             <option value="">All companies</option>
@@ -2008,7 +2009,22 @@
           wasReactivated = true;
           const priorRemark = String((existing.onPremisesExtensionAttributes || {}).extensionAttribute1 || '').trim();
           const wasPreviouslyOffboarded = /^(recalled|separated)$/i.test(priorRemark);
+          const wasRecalled = /^recalled$/i.test(priorRemark);
           const newRemark = wasPreviouslyOffboarded ? 'Active (Reprofiled)' : 'Active';
+          // Employee ID rule (confirmed with HR):
+          //   • "Recalled" TMs keep their original Employee ID.
+          //   • Any other attrition type (Separated, Withdrawn, End-of-SOW, Resigned,
+          //     Terminated, etc.) must get a NEW Employee ID on rehire.
+          // So for non-Recalled reactivations, do NOT fall back to the stale
+          // existing.employeeId — require the new ID to come from the Tracker
+          // (h.hcId). If the Tracker hasn't populated it yet, blank it rather than
+          // preserving the old one; HR / IT will fill the new ID after sync.
+          const resolvedEmployeeId = wasRecalled
+            ? (h.hcId || existing.employeeId || '')
+            : (h.hcId || '');
+          if (!wasRecalled && !h.hcId && existing.employeeId) {
+            log('    [WARN] Non-Recalled rehire — clearing old Employee ID "' + existing.employeeId + '". Set the new ID in Tracker then sync.', '#fbbf24');
+          }
           log('    [INFO] Existing user found — reactivating instead of creating' + (priorRemark ? ' (prior status: ' + priorRemark + ')' : ''), '#60a5fa');
           // 1a. Unblock sign-in + update role fields + set Remarks + CA2 (Dynamic Distro filter)
           const patchBody = {
@@ -2018,7 +2034,7 @@
             department: departmentValue,
             employeeType: employeeTypeValue,
             officeLocation: officeValue,
-            employeeId: h.hcId || existing.employeeId || '',
+            employeeId: resolvedEmployeeId,
             onPremisesExtensionAttributes: { extensionAttribute1: newRemark, extensionAttribute2: ca2Value || null, extensionAttribute3: ca3Value || null }
           };
           if (hireDateForGraph) patchBody.employeeHireDate = hireDateForGraph;
@@ -6456,29 +6472,71 @@
           const key = parsed.starterName.toLowerCase();
           if (seenHire.has(key)) continue;
           // If already in state, check for differences (reschedules, type changes, etc.)
-          const existing = state.hires.find(h => hireKey(h) === key);
-          if (existing) {
+          const newDateForDedup = parseEmailDate(parsed.startDate);
+          // Pick the right hire record for this email when a person has had multiple
+          // cycles (offboarded + rehired). Prefer: (1) a record whose startDate equals
+          // the parsed date (same cycle already recorded), otherwise (2) the most recent
+          // record by startDate — so a stale pre-offboarding record doesn't eat updates
+          // meant for the current cycle.
+          const existingAll = state.hires.filter(h => hireKey(h) === key);
+          const existing = (newDateForDedup && existingAll.find(h => h.startDate === newDateForDedup))
+            || (existingAll.length ? existingAll.slice().sort((a,b) => String(b.startDate || '').localeCompare(String(a.startDate || '')))[0] : null);
+          // --- Rehire-after-offboarding detection (Bug: John Roque B. Coronejo) ---
+          // If the existing hire record belongs to a cycle that already ended
+          // (the person has a matching departure whose effectiveDate is on/after
+          // that hire's startDate) AND this CLEAR-A-PATH is for a start date AFTER
+          // that departure, then this is a brand-new hiring cycle — spawn a new
+          // starter entry instead of trying to mutate the closed one.
+          let isRehireAfterOffboarding = false;
+          if (existing && newDateForDedup) {
+            const prevDeparture = state.departures.find(d => departureKey(d) === key);
+            const depEff = prevDeparture ? (prevDeparture.effectiveDate || prevDeparture.lastDay || '') : '';
+            if (depEff && (!existing.startDate || depEff >= existing.startDate) && newDateForDedup > depEff) {
+              isRehireAfterOffboarding = true;
+            }
+          }
+          if (existing && !isRehireAfterOffboarding) {
             if (seenUpdateKey.has('hire:' + key)) continue;
             seenUpdateKey.add('hire:' + key);
             const changes = [];
-            const newDate = parseEmailDate(parsed.startDate);
-            if (newDate && existing.startDate !== newDate) {
+            const newDate = newDateForDedup;
+            // --- Withdrawn re-hire detection (Bug: Niña Mae L. Villanueva) ---
+            // If the record is Withdrawn and a fresh CLEAR-A-PATH email has arrived
+            // AFTER the withdrawal with a NEW start date, treat it as a re-hire:
+            // flip status back to Pending, clear the withdrawn fields, and record
+            // the new start date. The old date goes into rescheduledFrom for audit.
+            const isWithdrawnRehire = existing.status === 'Withdrawn'
+              && newDate
+              && (!existing.withdrawnDate || newDate > existing.withdrawnDate);
+            if (isWithdrawnRehire) {
+              changes.push({ field: 'status', oldValue: 'Withdrawn', newValue: 'Pending', note: 'Re-hire detected — new CLEAR-A-PATH email after withdrawal' });
+              changes.push({ field: 'withdrawnDate', oldValue: existing.withdrawnDate || '(blank)', newValue: '' });
+              changes.push({ field: 'withdrawnReason', oldValue: existing.withdrawnReason || '(blank)', newValue: '' });
+              if (existing.startDate && existing.startDate !== newDate) {
+                changes.push({ field: 'rescheduledFrom', oldValue: existing.rescheduledFrom || '(blank)', newValue: existing.startDate });
+                changes.push({ field: 'startDate', oldValue: existing.startDate, newValue: newDate, note: 'Re-hire start date from CLEAR-A-PATH' });
+              } else if (!existing.startDate) {
+                changes.push({ field: 'startDate', oldValue: '(blank)', newValue: newDate });
+              }
+            } else if (newDate && existing.startDate !== newDate) {
               // Skip if this would revert a known reschedule. The original CLEAR-A-PATH
               // subject keeps the OLD start date even after a reschedule reply — so we
               // shouldn't propose changing back to it if the local record already records
               // the original date in rescheduledFrom.
               if (existing.rescheduledFrom && existing.rescheduledFrom === newDate) {
                 // already aware of the reschedule — don't suggest reverting
-              } else {
+              } else if (existing.status !== 'Withdrawn') {
+                // Only propose a reschedule for non-withdrawn hires. (A withdrawn record
+                // with an older email in the batch should not drift its startDate.)
                 changes.push({ field: 'startDate', oldValue: existing.startDate || '(blank)', newValue: newDate, note: 'Reschedule detected from email' });
               }
             }
             const newType = parsed.hireType;
-            if (newType && existing.hireType !== newType) {
+            if (newType && existing.hireType !== newType && existing.status !== 'Withdrawn') {
               changes.push({ field: 'hireType', oldValue: existing.hireType || '(blank)', newValue: newType });
             }
             const newCompany = parsed.companyName;
-            if (newCompany && existing.companyName !== newCompany) {
+            if (newCompany && existing.companyName !== newCompany && existing.status !== 'Withdrawn') {
               changes.push({ field: 'companyName', oldValue: existing.companyName || '(blank)', newValue: newCompany });
             }
             if (changes.length > 0) {
@@ -6945,8 +7003,35 @@
     } } catch (e) {}
     return { hires: seedHires, departures: seedDepartures, licenses: seedLicenses, assignments: seedAssignments, selectedHires: new Set(), selectedDepartures: new Set() };
   }
+  // Ensure every hire / departure has a unique numeric id. Duplicate ids crop up
+  // when SharePoint-backed records are pulled back without their LocalId column
+  // (spToHire falls back to the SP item.id, which can collide with a local id),
+  // or when a rehire-after-offboarding entry is added before ids are reconciled.
+  // When two records share an id, the status dropdown on one row ends up
+  // updating the other record (classic case: changing John Roque's status
+  // flipped Beverly's record instead). This pass renumbers all but the first
+  // occurrence so every record is addressable on its own.
+  function ensureUniqueHireIds() {
+    const seen = new Set();
+    let next = state.hires.reduce((m, h) => Math.max(m, h.id || 0), 0) + 1;
+    state.hires.forEach(h => {
+      if (!h.id || seen.has(h.id)) {
+        h.id = next++;
+      }
+      seen.add(h.id);
+    });
+    const seenD = new Set();
+    let nextD = state.departures.reduce((m, d) => Math.max(m, d.id || 0), 0) + 1;
+    state.departures.forEach(d => {
+      if (!d.id || seenD.has(d.id)) {
+        d.id = nextD++;
+      }
+      seenD.add(d.id);
+    });
+  }
   function save() {
     try {
+      ensureUniqueHireIds();
       const { selectedHires, selectedDepartures, ...persist } = state;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(persist));
     } catch (e) {}
@@ -6955,6 +7040,9 @@
   let state = load();
   if (!state.selectedHires) state.selectedHires = new Set();
   if (!state.selectedDepartures) state.selectedDepartures = new Set();
+  // Fix any colliding ids before the first render so dropdowns on rehire-after-
+  // offboarding rows don't target the wrong record (John Roque → Beverly bug).
+  ensureUniqueHireIds();
 
   document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
     btn.addEventListener('click', () => {
