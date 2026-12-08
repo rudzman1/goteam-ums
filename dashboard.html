@@ -42,14 +42,17 @@
   :root {
     --bg: #f5f7fb;
     --panel: #ffffff;
-    --sidebar: #0f172a;
-    --sidebar-hover: #1e293b;
+    --sidebar: #ffffff;
+    --sidebar-hover: #f1f5f9;
     --sidebar-active: #2563eb;
+    --sidebar-border: #e2e8f0;
+    --sidebar-text: #334155;
+    --sidebar-text-strong: #0f172a;
     --text: #0f172a;
     --muted: #64748b;
     --border: #e2e8f0;
-    --primary: #2563eb;
-    --primary-hover: #1d4ed8;
+    --primary: #0b153e;
+    --primary-hover: #182248;
     --success: #16a34a;
     --success-bg: #dcfce7;
     --warning: #f59e0b;
@@ -74,16 +77,19 @@
     line-height: 1.5;
   }
   .sidebar {
-    width: 240px; background: var(--sidebar); color: #cbd5e1;
+    width: 240px; background: var(--sidebar); color: var(--sidebar-text);
     display: flex; flex-direction: column; padding: 20px 0;
     position: fixed; height: 100vh; overflow-y: auto;
+    border-right: 1px solid var(--sidebar-border);
   }
-  .brand { padding: 10px 18px 22px; border-bottom: 1px solid #1e293b; margin-bottom: 16px; display: flex; align-items: center; gap: 10px; }
-  /* Logo box always visible — uses goteam-logo.png. */
+  .brand { padding: 10px 18px 22px; border-bottom: 1px solid var(--sidebar-border); margin-bottom: 16px; display: flex; align-items: center; gap: 10px; }
+  /* Logo box — compact square "g" icon. Shown in the collapsed sidebar.
+     Subtle border so the white icon stays defined on the white sidebar. */
   .brand-logo {
     width: 42px; height: 42px;
     background: #ffffff;
     border-radius: 10px;
+    border: 1px solid var(--sidebar-border);
     display: flex; align-items: center; justify-content: center;
     padding: 0; color: transparent; font-size: 0;
     flex-shrink: 0; position: relative;
@@ -114,29 +120,29 @@
     letter-spacing: -1.5px;
     line-height: 1;
     text-transform: lowercase;
-    color: #ffffff;
+    color: #0b153e;
     display: inline-flex;
     align-items: baseline;
   }
   .brand h1 .brand-go   { color: #1d4ed8; }
-  .brand h1 .brand-team { color: #f8fafc; }
+  .brand h1 .brand-team { color: #0b153e; }
   .brand p { color: #64748b; font-size: 11px; margin-top: 4px; font-weight: 500; letter-spacing: 0.3px; }
   .nav-section-title { padding: 0 22px; font-size: 11px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; margin: 12px 0 6px; }
   .nav-item {
     display: flex; align-items: center; gap: 12px; padding: 11px 22px;
-    cursor: pointer; color: #cbd5e1; font-size: 14px; font-weight: 500;
+    cursor: pointer; color: var(--sidebar-text); font-size: 14px; font-weight: 500;
     border-left: 3px solid transparent; transition: all 0.15s;
     background: none; border-top: none; border-right: none; border-bottom: none;
     width: 100%; text-align: left;
   }
-  .nav-item:hover { background: var(--sidebar-hover); color: #fff; }
-  .nav-item.active { background: var(--sidebar-hover); color: #fff; border-left-color: var(--sidebar-active); }
+  .nav-item:hover { background: var(--sidebar-hover); color: var(--sidebar-text-strong); }
+  .nav-item.active { background: var(--sidebar-hover); color: var(--sidebar-text-strong); border-left-color: var(--sidebar-active); }
   .nav-item .icon { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
   .nav-item .badge { margin-left: auto; background: var(--primary); color: white; font-size: 11px; padding: 2px 7px; border-radius: 10px; font-weight: 600; }
-  .sidebar-footer { margin-top: auto; padding: 16px 22px; border-top: 1px solid #1e293b; display: flex; align-items: center; gap: 10px; }
+  .sidebar-footer { margin-top: auto; padding: 16px 22px; border-top: 1px solid var(--sidebar-border); display: flex; align-items: center; gap: 10px; }
   .avatar { width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(135deg, #2563eb, #7c3aed); display: flex; align-items: center; justify-content: center; color: white; font-weight: 600; font-size: 13px; flex-shrink: 0; }
   .sidebar-footer .user-info { overflow: hidden; }
-  .sidebar-footer .user-info p:first-child { color: white; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sidebar-footer .user-info p:first-child { color: var(--sidebar-text-strong); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sidebar-footer .user-info p:last-child { color: #64748b; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .main { margin-left: 240px; flex: 1; padding: 28px 36px; max-width: 1900px; width: 100%; }
   /* Larger monitors — scale content proportionally so the UI doesn't feel
@@ -144,8 +150,17 @@
   @media (min-width: 1600px) { .main { padding: 32px 48px; font-size: 15px; } }
   @media (min-width: 1900px) { .main { max-width: 2200px; padding: 36px 60px; font-size: 15.5px; } }
   @media (min-width: 2400px) { .main { max-width: 2600px; padding: 40px 72px; font-size: 16px; } }
-  .page-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; flex-wrap: wrap; gap: 16px; }
-  .page-title h2 { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; margin-bottom: 4px; }
+  /* Page header: thin brand-navy accent bar underneath to anchor each view
+     with a subtle GoTeam identity marker. Keeps the body clean and light. */
+  .page-header {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    margin-bottom: 24px; flex-wrap: wrap; gap: 16px;
+    padding-bottom: 16px;
+    border-bottom: 2px solid #0b153e;
+  }
+  /* Page title uses the brand navy so the GoTeam identity reads in every
+     view header. Subtitle stays muted gray for the subdued secondary line. */
+  .page-title h2 { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; margin-bottom: 4px; color: #0b153e; }
   .page-title p { color: var(--muted); font-size: 14px; }
   .header-actions { display: flex; gap: 10px; flex-wrap: wrap; }
   .btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; border: 1px solid transparent; transition: all 0.15s; font-family: inherit; }
@@ -164,7 +179,7 @@
   .stat-card .change { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
   .stat-card .change.up { color: var(--success); }
   .stat-card .change.down { color: var(--danger); }
-  .panel { background: var(--panel); border-radius: 12px; border: 1px solid var(--border); box-shadow: var(--shadow); overflow: hidden; margin-bottom: 20px; }
+  .panel { background: var(--panel); border-radius: 12px; border: 1px solid var(--border); box-shadow: var(--shadow); overflow: hidden; margin-bottom: 28px; }
   .panel-header { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
   .panel-title { font-size: 16px; font-weight: 600; }
   .panel-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -299,6 +314,7 @@
   body.sidebar-hidden .sidebar { width: 64px; }
   body.sidebar-hidden .sidebar .brand h1,
   body.sidebar-hidden .sidebar .brand p,
+  body.sidebar-hidden .sidebar .brand-wordmark,
   body.sidebar-hidden .sidebar .nav-section-title,
   body.sidebar-hidden .sidebar .nav-item span:not(.icon):not(.badge),
   body.sidebar-hidden .sidebar #sbAuthLabel,
@@ -306,6 +322,11 @@
   body.sidebar-hidden .sidebar .nav-item .badge,
   body.sidebar-hidden .sidebar .sidebar-footer .settings-label { display: none; }
   body.sidebar-hidden .sidebar .brand { padding: 10px 0 22px; justify-content: center; }
+  /* Mirror: hide the compact square icon when expanded; show the full wordmark instead. */
+  .sidebar .brand-wordmark { display: block; }
+  .sidebar:not(.collapsed) .brand-logo,
+  body:not(.sidebar-hidden) .sidebar .brand-logo { display: none; }
+  body.sidebar-hidden .sidebar .brand-logo { display: flex; }
   body.sidebar-hidden .sidebar .sidebar-footer {
     flex-direction: column !important;
     align-items: center !important;
@@ -317,7 +338,7 @@
   body.sidebar-hidden .sidebar #sidebarCollapseBtn svg { transform: rotate(180deg); }
 
   /* Main content: expands to fill space when sidebar collapses (smooth transition). */
-  .sidebar { z-index: 20; box-shadow: 2px 0 12px rgba(0,0,0,0.15); }
+  .sidebar { z-index: 20; box-shadow: 2px 0 8px rgba(15,23,42,0.04); }
   .main { transition: margin-left 0.2s ease, max-width 0.2s ease; }
   body.sidebar-hidden .main { margin-left: 64px; max-width: none; }
 
@@ -327,9 +348,9 @@
     bottom: 12px;
     right: 12px;
     z-index: 25;
-    background: var(--sidebar-hover);
-    color: white;
-    border: 1px solid #334155;
+    background: #ffffff;
+    color: var(--sidebar-text);
+    border: 1px solid var(--sidebar-border);
     width: 28px;
     height: 28px;
     border-radius: 50%;
@@ -337,9 +358,9 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+    box-shadow: 0 2px 6px rgba(15,23,42,0.08);
   }
-  #sidebarCollapseBtn:hover { background: var(--primary); }
+  #sidebarCollapseBtn:hover { background: var(--primary); color: #fff; border-color: var(--primary); }
   body.sidebar-hidden #sidebarCollapseBtn { right: 18px; }
   .sidebar { position: fixed; }
   /* Reserve room at the bottom so the toggle doesn't cover the last footer button */
@@ -380,7 +401,9 @@
     body.sidebar-hidden .sidebar .sidebar-footer .settings-label,
     body.sidebar-hidden .sidebar .nav-item .badge { display: initial; }
     body.sidebar-hidden .sidebar .brand { padding: 6px 22px 22px; justify-content: flex-start; }
-    body.sidebar-hidden .sidebar .brand-logo { display: flex; }
+    /* Mobile drawer open = expanded view: show the full wordmark SVG, hide compact icon. */
+    body.sidebar-hidden .sidebar .brand-logo { display: none; }
+    body.sidebar-hidden .sidebar .brand-wordmark { display: block; }
     /* Hide the sidebar collapse chevron on mobile — use the mobile menu button */
     #sidebarCollapseBtn { display: none; }
 
@@ -474,14 +497,25 @@
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
   </button>
   <div class="brand">
+    <!-- Compact icon-only logo. Only visible when the sidebar is collapsed. -->
     <div class="brand-logo" aria-label="goteam">
       <img src="goteam-logo.png" alt="goteam"
            style="width:100%;height:100%;object-fit:contain;padding:2px;"
            onerror="this.style.display='none';this.parentNode.classList.add('logo-fallback');" />
     </div>
-    <div>
-      <h1><span class="brand-go">go</span><span class="brand-team">team</span></h1>
-      <p>AI-Powered People</p>
+    <!-- Full wordmark SVG with "AI-Powered People" tagline below it.
+         Only visible when the sidebar is expanded. Renders in the SVG's
+         native brand colors (navy "team" + royal blue "go" + light blue
+         accent + slate "AI-Powered People") on the white sidebar.
+         The fallback <h1>+<p> inside renders if the SVG can't load. -->
+    <div class="brand-wordmark">
+      <img src="goteam-ai-powered-logo.svg" alt="goteam - AI-Powered People"
+           style="display:block;width:100%;max-width:170px;height:auto;"
+           onerror="this.style.display='none';this.nextElementSibling.style.display='block';" />
+      <div style="display:none;">
+        <h1><span class="brand-go">go</span><span class="brand-team">team</span></h1>
+        <p>AI-Powered People</p>
+      </div>
     </div>
   </div>
   <p class="nav-section-title">Workspace</p>
@@ -534,26 +568,6 @@
         <button class="btn btn-secondary" id="auLoadBtn" onclick="loadAllUsersView()">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
           Load / Refresh
-        </button>
-        <button class="btn btn-secondary" id="auMirrorOfficeBtn" onclick="auMirrorOfficeToCompanyDept()" title="One-time backfill: copy each user's Office Location into both Company and Department as pending edits.">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4"/><path d="M21 7H8a5 5 0 0 0-5 5v0"/><path d="M7 21l-4-4 4-4"/><path d="M3 17h13a5 5 0 0 0 5-5v0"/></svg>
-          Mirror Office → Company + Dept
-        </button>
-        <button class="btn btn-secondary" id="auImportNamelistBtn" onclick="openImportNamelist()" title="Paste rows from the Internal Team Namelist.xlsx (Columns A, C, E, G) to stage Department + Manager updates.">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
-          Import Internal Namelist
-        </button>
-        <button class="btn btn-secondary" id="auImportR24Btn" onclick="openImportR24()" title="Paste from R24 team-members to stage Hire Date + Manager updates. Column indices are configurable.">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-          Import from R24
-        </button>
-        <button class="btn btn-secondary" id="auImportOfficeBtn" onclick="openImportOffice()" title="Paste Employee ID + Office Location rows to stage Office Location updates.">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h1M9 12h1M9 15h1M14 9h1M14 12h1M14 15h1"/></svg>
-          Import Office Location
-        </button>
-        <button class="btn btn-secondary" id="auMirrorCA2toCA3Btn" onclick="auMirrorCA2ToCA3()" title="Copy every user's current CA2 value into CA3 as pending edits. Then manually clear CA2 on Morning/Night (keep only Internal).">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4"/><path d="M21 7H8a5 5 0 0 0-5 5v0"/><path d="M7 21l-4-4 4-4"/><path d="M3 17h13a5 5 0 0 0 5-5v0"/></svg>
-          Mirror CA2 → CA3
         </button>
         <button class="btn btn-primary" id="auSaveBtn" onclick="saveAllUsersChanges()" disabled>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
@@ -722,10 +736,6 @@
         <p>Track and manage new starters across all client accounts <span style="display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:2px 8px;background:#f1f5f9;border-radius:10px;font-size:11px;font-weight:600;color:var(--muted);"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>Data as of <span id="dataAsOf">May 11, 2026 (refreshed)</span></span></p>
       </div>
       <div class="header-actions">
-        <button class="btn btn-secondary" onclick="openRefreshModal()" title="Pull the latest CLEAR-A-PATH emails and update the dashboard">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-          Refresh from Email
-        </button>
         <button class="btn btn-secondary" onclick="openModal('hireR24ImportModal')" title="Paste rows from R24 team-members to backfill Position / Shift / Manager / Hire Date / Office Location for existing hires">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
           Import from R24
@@ -734,9 +744,10 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Export
         </button>
-        <button class="btn btn-primary" onclick="openModal('addHireModal')">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          Add New Hire
+        <!-- Refresh from Email moved to the right (primary slot) and promoted to navy btn-primary. -->
+        <button class="btn btn-primary" onclick="openRefreshModal()" title="Pull the latest CLEAR-A-PATH emails and update the dashboard">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          Refresh from Email
         </button>
       </div>
     </div>
@@ -779,10 +790,6 @@
         <p>Manage departures, exit checklists, and asset returns</p>
       </div>
       <div class="header-actions">
-        <button class="btn btn-secondary" onclick="openModal('attritionRefreshModal')" title="Pull data from P&amp;C Attrition and Recalled Masterfile SharePoint file">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-          Refresh from Tracker
-        </button>
         <button class="btn btn-secondary" onclick="openModal('obeScanModal')" title="Scan Outlook for Offboarding Endorsement (OBE) emails from HR's automation">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
           Scan OBE Emails
@@ -795,9 +802,10 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Export
         </button>
-        <button class="btn btn-primary" onclick="openModal('addDepartureModal')">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          Initiate Offboarding
+        <!-- Refresh from Tracker moved to the right (primary slot) and promoted to navy btn-primary. -->
+        <button class="btn btn-primary" onclick="openModal('attritionRefreshModal')" title="Pull data from P&amp;C Attrition and Recalled Masterfile SharePoint file">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          Refresh from Tracker
         </button>
       </div>
     </div>
@@ -977,7 +985,8 @@
           <tbody id="licAuditHoldersTbody"><tr><td colspan="11"><div class="empty-state"><h4>No holders loaded</h4><p>Run "Sync from Microsoft" first.</p></div></td></tr></tbody>
         </table>
       </div>
-    </div>
+      </div><!-- /licHoldersBody -->
+    </div><!-- /.panel (License Holders) -->
 
     <div class="panel">
       <div class="panel-header">
