@@ -946,7 +946,7 @@
             <button class="btn btn-icon" style="padding:4px 8px;background:transparent;border:none;color:var(--muted);cursor:pointer;" title="Next month" onclick="stepMonthPicker('licHoldersMonthPicker', 1); renderLicenseMovement();"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>
             <button class="btn btn-icon" style="padding:4px 8px;background:transparent;border:none;color:var(--muted);cursor:pointer;font-size:11px;" title="Show all months" onclick="clearMonthPicker('licHoldersMonthPicker'); renderLicenseMovement();">All</button>
           </div>
-          <select class="filter-select" id="licAuditFilter" onchange="_licHoldersPage=1; renderLicenseAuditHolders()">
+          <select class="filter-select" id="licAuditFilter" onchange="_licHoldersPage=1; (function(v){ try{ const a=ensureLicenseAuditState(); a.filter=a.filter||{}; a.filter.skuId=v||''; save(); }catch(_){} })(this.value); renderLicenseAuditHolders()">
             <option value="">All licenses</option>
           </select>
           <input type="text" class="search-input" id="licAuditSearch" placeholder="Search users..." oninput="debouncedRenderLicHolders()" />
@@ -13111,6 +13111,17 @@
         });
       });
       audit.lastSyncedAt = new Date().toISOString();
+      // Reset the License Holders filter dropdown back to "All licenses" after
+      // every sync. Previously a stale filter persisted from the browser's
+      // localStorage would survive the sync, so if the user had last filtered
+      // to a single SKU (e.g. Power BI Pro Dept with only 1 holder), their
+      // next sync would appear to have "loaded no data" when in fact all 3000+
+      // holders were present - just hidden behind the filter.
+      try {
+        const _f = document.getElementById('licAuditFilter');
+        if (_f) { _f.value = ''; _licHoldersPage = 1; }
+        if (audit.filter) audit.filter.skuId = '';
+      } catch (_e) { /* ignore */ }
       // Pull persisted historical Monthly Summary snapshots from SharePoint so
       // the pivot displays authoritative past-month values instead of drifting
       // each sync (audit log is a 30-day walking window). First render happens
