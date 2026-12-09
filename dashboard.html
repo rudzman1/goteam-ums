@@ -7406,9 +7406,21 @@
     // manually navigated yet this session (_defaultOnboardingWeek === true)
     // and today's week has data — this handles the "SharePoint sync loaded
     // fresh data after the first render" case.
+    // While the user hasn't manually paged yet this session, ALWAYS snap to the
+    // nearest-to-today week, ignoring any stale state.activeWeekKey that was
+    // persisted from a previous session. Previously we only snapped when
+    // today's week had data — if it didn't, a stale activeWeekKey (e.g. a June
+    // week from an old session) was left in place and the user landed way in
+    // the past on every reload. Now we always resolve to: today's week if it
+    // has data → else the nearest upcoming week → else the most recent past.
     if (window._defaultOnboardingWeek !== false) {
       const _todayK = weekKey(new Date().toISOString().slice(0, 10));
-      if (groups[_todayK]) state.activeWeekKey = _todayK;
+      if (groups[_todayK]) {
+        state.activeWeekKey = _todayK;
+      } else {
+        const future = sortedKeys.filter(k => k >= _todayK);
+        state.activeWeekKey = future.length ? future[0] : sortedKeys[sortedKeys.length - 1];
+      }
     }
     if (!state.activeWeekKey || !groups[state.activeWeekKey]) {
       const today = new Date();
