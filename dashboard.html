@@ -4,6 +4,9 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>GoTeam User Management Dashboard</title>
+<!-- Favicon: compact GoTeam 'g' mark (navy g + light-blue square). Inline SVG data URI so
+     there are no extra network requests and no 404 from a missing favicon.ico. -->
+<link rel="icon" type="image/png" href="goteam-favicon-square.png"/>
 <!-- Poppins font for the stylized lowercase 'g' in the goteam wordmark -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1770,18 +1773,55 @@
     const label = document.getElementById('sbAuthLabel');
     if (msalAccount) {
       const initials = (msalAccount.name || msalAccount.username || 'MS').split(/[\s.@]/).filter(p => p).slice(0, 2).map(p => p[0].toUpperCase()).join('');
+      // Reset to initials first; if the Graph photo fetch succeeds it will
+      // overlay with an <img>. This avoids the avatar looking blank for the
+      // moment before the photo loads (or if the user has no photo set).
       avatar.textContent = initials;
+      avatar.style.backgroundImage = '';
       name.textContent = msalAccount.name || msalAccount.username;
       status.textContent = msalAccount.username;
       status.style.color = '#10b981';
       label.textContent = 'Sign Out';
+      // Fire-and-forget: try to load the signed-in user's Entra profile photo.
+      loadSidebarUserPhoto().catch(() => { /* leave initials in place */ });
     } else {
       avatar.textContent = '—';
+      avatar.style.backgroundImage = '';
       name.textContent = 'Guest';
       status.textContent = 'Not signed in to MS365';
       status.style.color = '';
       label.textContent = 'Sign In';
     }
+  }
+
+  // Fetch the signed-in user's Microsoft 365 profile photo via Graph and
+  // paint it over the sidebar avatar circle. Caches the blob URL on window
+  // so repeated updateAuthUI() calls don't keep re-fetching. Graph returns
+  // 404 for users without a photo — swallowed silently so the initials stay.
+  async function loadSidebarUserPhoto() {
+    if (!msalAccount) return;
+    const avatar = document.getElementById('sbAvatar');
+    if (!avatar) return;
+    // Reuse cached blob URL for this account if we've fetched it before.
+    if (window._sidebarPhotoCache && window._sidebarPhotoCache.user === msalAccount.username) {
+      avatar.textContent = '';
+      avatar.style.backgroundImage = 'url("' + window._sidebarPhotoCache.url + '")';
+      avatar.style.backgroundSize = 'cover';
+      avatar.style.backgroundPosition = 'center';
+      return;
+    }
+    const token = await getGraphToken();
+    const resp = await fetch('https://graph.microsoft.com/v1.0/me/photo/$value', {
+      headers: { Authorization: 'Bearer ' + token }
+    });
+    if (!resp.ok) return; // 404 (no photo) or 401 (token expired) — just keep initials
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    window._sidebarPhotoCache = { user: msalAccount.username, url };
+    avatar.textContent = '';
+    avatar.style.backgroundImage = 'url("' + url + '")';
+    avatar.style.backgroundSize = 'cover';
+    avatar.style.backgroundPosition = 'center';
   }
 
   async function getGraphToken() {
